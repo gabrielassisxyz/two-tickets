@@ -351,10 +351,6 @@
       "licence": "ISC"
     },
     {
-      "name": "cypress",
-      "licence": "MIT"
-    },
-    {
       "name": "cz-conventional-changelog",
       "licence": "MIT"
     },
