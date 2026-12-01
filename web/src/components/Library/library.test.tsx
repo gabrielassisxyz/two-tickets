@@ -15,6 +15,7 @@ import TitleCard from '@app/components/TitleCard';
 import TvDetails from '@app/components/TvDetails';
 import { SettingsProvider } from '@app/context/SettingsContext';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -273,6 +274,10 @@ const detailsFixture = (kind: 'movie' | 'tv', onUserWatchlist: boolean) => ({
 });
 
 let onUserWatchlist = false;
+// The list whose items answer in two pages; every other list answers one.
+let pagedListId: number | null = null;
+// The cursor that list's first page answers with.
+let pagedNextCursor = 'items-2';
 
 const answerGet = (path: string, query: URLSearchParams) => {
   if (path === '/api/v1/auth/me') {
@@ -291,6 +296,20 @@ const answerGet = (path: string, query: URLSearchParams) => {
     return { results: lists };
   }
   const items = path.match(/^\/api\/v1\/library\/lists\/(\d+)\/items$/);
+  if (items && Number(items[1]) === pagedListId) {
+    if (query.has('cursor')) {
+      return {
+        results: [listItem(720, 'Second page title')],
+        nextCursor: null,
+      };
+    }
+    return {
+      results: Array.from({ length: 20 }, (_, n) =>
+        listItem(700 + n, `First page title ${n}`)
+      ),
+      nextCursor: pagedNextCursor,
+    };
+  }
   if (items) {
     return {
       results: [listItem(600 + Number(items[1]), `List ${items[1]} title`)],
@@ -380,6 +399,8 @@ beforeEach(() => {
   rejections = new Map();
   held = new Map();
   onUserWatchlist = false;
+  pagedListId = null;
+  pagedNextCursor = 'items-2';
   titleState = {
     mediaType: 'movie',
     tmdbId: 603,
@@ -884,6 +905,60 @@ describe('lists page', () => {
     fireEvent.click(deleteButton);
     await waitFor(() =>
       expect(mutations('DELETE', '/api/v1/library/lists/3')).toHaveLength(1)
+    );
+  });
+
+  it('keeps the next page of a list in the same grid', async () => {
+    pagedListId = 2;
+    const screen = renderWithApi(<ListsPage />);
+    const couple = await screen.findByTestId('library-list-couple');
+    await waitFor(() =>
+      expect(within(couple).getAllByTestId('list-item')).toHaveLength(20)
+    );
+    fireEvent.click(within(couple).getByTestId('list-more'));
+    await waitFor(() =>
+      expect(within(couple).getAllByTestId('list-item')).toHaveLength(21)
+    );
+    // One grid for every loaded page: a grid per page left the first page's
+    // last row short and started the next page on a row of its own.
+    const grids = new Set(
+      within(couple)
+        .getAllByTestId('list-item')
+        .map((item) => item.parentElement)
+    );
+    expect(grids.size).toBe(1);
+    expect(within(couple).queryByTestId('list-more')).toBeNull();
+  });
+
+  it('asks for the next page by the latest cursor of the first page', async () => {
+    pagedListId = 2;
+    // SWR ignores focus for five seconds after a mount; the test cannot wait.
+    const screen = renderWithApi(
+      <SWRConfig value={{ focusThrottleInterval: 0 }}>
+        <ListsPage />
+      </SWRConfig>
+    );
+    const couple = await screen.findByTestId('library-list-couple');
+    await waitFor(() =>
+      expect(within(couple).getAllByTestId('list-item')).toHaveLength(20)
+    );
+    fireEvent.click(within(couple).getByTestId('list-more'));
+    await waitFor(() =>
+      expect(within(couple).getAllByTestId('list-item')).toHaveLength(21)
+    );
+
+    // A change to the list moves the first page's end; the page after it has
+    // to follow, or a title is shown twice or not at all.
+    pagedNextCursor = 'items-2-moved';
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() =>
+      expect(
+        mutations('GET', '/api/v1/library/lists/2/items').map(
+          (request) => request.query
+        )
+      ).toContain('cursor=items-2-moved')
     );
   });
 });

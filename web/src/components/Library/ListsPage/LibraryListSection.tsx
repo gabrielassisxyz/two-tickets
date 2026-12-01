@@ -84,22 +84,65 @@ const ListItemTile = ({ list, item }: ListItemTileProps) => {
   );
 };
 
+const listItemsPageKey = (listId: number, cursor?: string): string =>
+  cursor
+    ? `${libraryListItemsKey(listId)}?cursor=${encodeURIComponent(cursor)}`
+    : libraryListItemsKey(listId);
+
 interface ListItemsPageProps {
   list: LibraryList;
   cursor?: string;
 }
 
-// A page of a list's items; "Ver mais" renders the next page after it, so
-// every page keeps its own cache key and a removal refreshes only its page.
+// A page of a list's items, rendered into the list's one grid. "Ver mais"
+// renders the next page by the cursor this page answers now, so a refetch
+// that moves this page's end moves every page after it too.
 const ListItemsPage = ({ list, cursor }: ListItemsPageProps) => {
   const intl = useIntl();
   const [showNext, setShowNext] = useState(false);
-  const key = cursor
-    ? `${libraryListItemsKey(list.id)}?cursor=${encodeURIComponent(cursor)}`
-    : libraryListItemsKey(list.id);
-  const { data } = useSWR<LibraryCursorPage<LibraryListItem>>(key);
-  const items = data?.results ?? [];
-  if (!cursor && data && items.length === 0) {
+  const { data } = useSWR<LibraryCursorPage<LibraryListItem>>(
+    listItemsPageKey(list.id, cursor)
+  );
+  return (
+    <>
+      {(data?.results ?? []).map((item) => (
+        <ListItemTile
+          key={`${item.mediaType}-${item.tmdbId}`}
+          list={list}
+          item={item}
+        />
+      ))}
+      {data?.nextCursor &&
+        (showNext ? (
+          <ListItemsPage list={list} cursor={data.nextCursor} />
+        ) : (
+          <li className="col-span-full">
+            <button
+              type="button"
+              data-testid="list-more"
+              className="rounded-md border border-gray-600 px-3 py-1.5 text-sm text-gray-200"
+              onClick={() => setShowNext(true)}
+            >
+              {intl.formatMessage(messages.more)}
+            </button>
+          </li>
+        ))}
+    </>
+  );
+};
+
+interface ListItemsProps {
+  list: LibraryList;
+}
+
+// Every page shares one grid: a grid per page left each page's last row
+// short and started the next page on a row of its own.
+const ListItems = ({ list }: ListItemsProps) => {
+  const intl = useIntl();
+  const { data } = useSWR<LibraryCursorPage<LibraryListItem>>(
+    listItemsPageKey(list.id)
+  );
+  if (data && data.results.length === 0) {
     return (
       <p className="text-sm text-gray-400">
         {intl.formatMessage(messages.empty)}
@@ -107,29 +150,9 @@ const ListItemsPage = ({ list, cursor }: ListItemsPageProps) => {
     );
   }
   return (
-    <>
-      <ul className="cards-vertical">
-        {items.map((item) => (
-          <ListItemTile
-            key={`${item.mediaType}-${item.tmdbId}`}
-            list={list}
-            item={item}
-          />
-        ))}
-      </ul>
-      {data?.nextCursor &&
-        (showNext ? (
-          <ListItemsPage list={list} cursor={data.nextCursor} />
-        ) : (
-          <button
-            type="button"
-            className="self-start rounded-md border border-gray-600 px-3 py-1.5 text-sm text-gray-200"
-            onClick={() => setShowNext(true)}
-          >
-            {intl.formatMessage(messages.more)}
-          </button>
-        ))}
-    </>
+    <ul className="cards-vertical">
+      <ListItemsPage list={list} />
+    </ul>
   );
 };
 
@@ -248,7 +271,7 @@ const LibraryListSection = ({ list }: LibraryListSectionProps) => {
           </ConfirmButton>
         )}
       </div>
-      <ListItemsPage list={list} />
+      <ListItems list={list} />
     </section>
   );
 };
